@@ -4,8 +4,6 @@ description: 텔레그램으로 쓰던 개인 AI 에이전트에 웹 앱을 붙�
 date: 2026-11-30
 tags: [nextjs, nestjs, sse, ai-agent, case-study]
 keywords: [AI 에이전트 대시보드, Hermes agent, 텔레그램 봇 웹 연동, 제네릭 컬렉션 API, 스키마 기반 렌더링, generative UI, Server-Sent Events, EventSource 프록시, Next.js Route Handler, NestJS SSE, 채팅 동기화]
-draft: true
-aiDraft: true
 ---
 
 Charlos 는 맥미니에서 도는 개인 AI 에이전트다([Hermes agent](https://github.com/NousResearch/hermes-agent) 위에 스킬을 얹었다). 원래는 텔레그램으로만 대화했고, 에이전트가 모은 데이터(가볼 곳, 장바구니, 뉴스 브리핑, 레시피)를 볼 화면이 필요해서 웹 앱을 만들었다. 프론트는 Next.js 16(App Router, React 19.2), 백엔드는 NestJS + Prisma + Supabase 다.
@@ -43,8 +41,8 @@ export const FIELD_TYPES = ['text', 'link', 'image', 'tag', 'date', 'number', 'b
 
 if (typeof type !== 'string' || !(FIELD_TYPES as readonly string[]).includes(type)) {
   bad(
-    `필드 "${key}" 의 type "${String(type)}" 은 허용되지 않습니다. ` +
-      `허용 type: ${FIELD_TYPES.join(', ')}. 이 목록 중 하나로 수정해 재시도하세요.`,
+    `Field "${key}" has type "${String(type)}", which is not allowed. ` +
+      `Allowed types: ${FIELD_TYPES.join(', ')}. Pick one of these and retry.`,
     { allowed_types: [...FIELD_TYPES] },
   );
 }
@@ -77,7 +75,7 @@ export async function proxyBackendStream(request: Request): Promise<Response> {
   const res = await fetch(`${BACKEND_URL}/api/events`, {
     headers: { 'x-api-key': apiKey(), accept: 'text/event-stream' },
     cache: 'no-store',
-    // 브라우저가 EventSource 를 닫으면 업스트림 연결도 함께 끊는다.
+    // Close the upstream connection when the browser closes its EventSource.
     signal: request.signal,
   });
   return new Response(res.body, {
@@ -108,7 +106,7 @@ export async function proxyBackendStream(request: Request): Promise<Response> {
 에이전트가 만든 스키마의 필드 이름은 매번 다르다. 그래서 각 레이아웃은 key 이름이 아니라 타입과 순서로 역할을 정한다.
 
 ```ts title="Hermes/src/features/collections/views/roles.ts"
-/** 체크리스트: boolean=완료 토글, 첫 text=라벨, number(없으면 둘째 text)=수량 배지, tag=그룹. */
+/** Checklist: boolean = done toggle, first text = label, number (else second text) = count badge, tag = group. */
 export function checklistRoles(collection: Collection) {
   const fields = collection.schema.fields;
   const done = firstOf(fields, 'boolean');
@@ -159,7 +157,7 @@ Hermes 에는 OpenAI 호환 `api_server` 플랫폼이 있어서 세션 채팅을
 그래서 게이트웨이 프로세스 안에 작은 aiohttp 서버(`web_bridge.py`, `127.0.0.1:8650`, Bearer 토큰)를 띄웠다. 웹 메시지를 "텔레그램에서 온 메시지"로 만들어 이미 돌고 있는 텔레그램 어댑터에 넣는다.
 
 ```py title="hermes-agent/web_bridge.py" {1,4-6,13}
-echo = await adapter.send(chat_id, ECHO_PREFIX + text)  # "🖥 웹: …"
+echo = await adapter.send(chat_id, ECHO_PREFIX + text)  # echo prefix: "🖥 웹: …"
 echo_id = echo.message_id if getattr(echo, "success", False) else None
 
 source = adapter.build_source(
@@ -193,48 +191,11 @@ return web.json_response({"ok": True, "echo_message_id": echo_id}, status=202)
 
 ![웹 채팅에서 스킬을 만든 순간: 전송, thinking, 답변, 새 탭](/images/charlos/chat.webp)
 
-### `/new` 를 보내면 웹이 영원히 기다렸다
-
-붙이고 나서 처음 걸린 문제다. 웹에서 `/new` 를 보내면 텔레그램에는 "Session reset!" 이 오는데 웹은 로딩만 돌았다.
-
-슬래시 명령은 에이전트를 거치지 않고 게이트웨이가 바로 답한다. 그 답은 텔레그램으로만 나가고 `state.db` 에 남지 않는다. 크론 알림처럼 어댑터로 바로 나가는 메시지도 마찬가지다. 웹은 대화 기록만 보고 있었으니 그 답을 받을 길이 없었다.
-
-그래서 브리지가 이 채팅방에 한해 어댑터의 `send` 와 `handle_message` 를 감싼다.
-
-```py title="hermes-agent/web_bridge.py"
-async def send(*args, **kwargs):
-    result = await orig_send(*args, **kwargs)
-    target = kwargs.get("chat_id", args[0] if args else None)
-    content = kwargs.get("content", args[1] if len(args) > 1 else "")
-    if (
-        str(target) == chat_id
-        and isinstance(content, str)
-        and not content.startswith(ECHO_PREFIX)
-        and getattr(result, "success", True)
-        # Streamed agent replies land in state.db; capture only what doesn't.
-        and (time.monotonic() < command_window["until"] or not agent_running())
-    ):
-        _add_side("assistant", content, "telegram")
-    return result
-```
-
-- 들어오는 쪽은 `/` 로 시작하는 메시지를 기록하고, 15초 동안 "명령 응답 창"을 연다.
-- 나가는 쪽은 에이전트가 안 돌고 있을 때나 명령 응답 창 안일 때만 기록한다. 에이전트 답은 스트리밍 중에 이미 `state.db` 로 가기 때문이다.
-- 이렇게 모은 것은 사이드 로그(`s1`, `s2` …)에 쌓고 같은 SSE 로 보낸다. 대화 기록과 순번이 따로라 재연결 위치도 `after`, `after_side` 두 개로 이어받는다.
-- 사이드 항목은 2초 기다렸다 보낸다. 그사이 대화 기록에 같은 내용이 180초 안에 있으면 중복으로 보고 버린다. 크론 결과처럼 대화 기록에도 들어가는 경우가 있어서다.
-- 어댑터 객체는 재연결 때 바뀔 수 있어서 5초마다 다시 감싼다. 이미 감쌌으면 넘어간다.
-
-### 모바일에서 마지막 답이 입력창 뒤로 숨었다
-
-폰에서 써 보니 마지막 답이 잘렸다. 입력창이 `position: fixed` 로 하단 내비 위에 떠 있었고, 그 위 빠른 질문 칩까지 합치면 약 220px 였다. 대화 목록의 하단 여백은 160px 라서 마지막 말풍선이 가려졌고, 스크롤도 문서 전체 기준이라 새 메시지에서 맨 아래로 안 갔다.
-
-채팅 화면을 데스크톱과 같은 구조로 바꿨다. `height: 100dvh` 컬럼 안에서 대화 목록만 `overflow-y: auto` 로 스크롤하고 입력창은 그 아래에 둔다. 메시지나 상태가 바뀌면 목록의 `scrollTop` 을 끝으로 보내고, `visualViewport` 의 `resize`(키보드가 올라올 때)에도 다시 맞춘다. 칩은 지웠다.
-
 ## 결과
 
 - 새 스킬에 필요한 코드는 0줄이다. 에이전트가 컬렉션을 만들고 레이아웃을 고르면 웹에 탭이 생긴다. 지금 컬렉션 9개가 checklist, bento, steps, adaptive 로 나뉘어 돈다.
 - 손으로 만든 화면 7개와 도메인 모듈들을 걷어 냈다. 프론트 커밋 하나에서 순감 약 3,100줄이다.
-- 웹 채팅과 텔레그램은 같은 세션이다. 웹에서 보내면 텔레그램에 에코와 답이 가고, 텔레그램에서 보내면 웹에 바로 나온다. `/new` 같은 명령의 답도 양쪽에 똑같이 보인다.
+- 웹 채팅과 텔레그램은 같은 세션이다. 웹에서 보내면 텔레그램에 에코와 답이 가고, 텔레그램에서 보내면 웹에 바로 나온다.
 - 웹은 맥미니에서 돌고, 폰에서는 Tailscale 로 들어간다.
 
 ## 남은 과제

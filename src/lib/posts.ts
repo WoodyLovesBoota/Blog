@@ -18,7 +18,6 @@ import { CONTENT_BASE_LANG, LANGS, isLang, type Lang } from "./i18n";
  * image: /images/cover.png     (선택*, 없으면 OG 이미지를 자동 생성)
  * keywords: [커넥션 풀, pgx]    (선택, 언어별)
  * draft: true                  (선택, 언어별. 프로덕션 빌드에서 제외)
- * aiDraft: true                (선택, 언어별. 글 하단에 "AI 초안 + 검수" 표기)
  * translatedFrom: ko           (선택, 언어별. 번역본이면 원문 언어)
  * ---
  *
@@ -39,7 +38,6 @@ export type PostMeta = {
   keywords: string[];
   image?: string;
   draft: boolean;
-  aiDraft: boolean;
   translatedFrom?: Lang;
   readingMinutes: number;
   /** 이 글이 존재하는 언어 (자기 자신 포함, draft 제외 규칙 적용 후) */
@@ -106,7 +104,6 @@ const build = (own: RawFile, shared: RawFile): Post => {
     keywords: toList(own.data.keywords),
     image: pick("image") ? String(pick("image")) : undefined,
     draft: own.data.draft === true,
-    aiDraft: own.data.aiDraft === true,
     translatedFrom: isLang(from) ? from : undefined,
     readingMinutes: readingTime(own.body),
     langs: [],

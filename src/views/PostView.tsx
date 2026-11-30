@@ -79,7 +79,6 @@ export async function PostView({ lang, slug }: { lang: Lang; slug: string }) {
         <div className="prose" dangerouslySetInnerHTML={{ __html: html }} />
 
         {post.translatedFrom && <p className="article__note">{d.translatedNote(post.translatedFrom)}</p>}
-        {post.aiDraft && <p className="article__note">{d.aiDraftNote(site.author.name)}</p>}
       </article>
 
       <nav className="article__nav" aria-label={d.prevNextNav}>

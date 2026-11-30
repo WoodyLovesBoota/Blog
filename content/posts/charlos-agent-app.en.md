@@ -3,8 +3,6 @@ title: "An AI agent app that builds its own screens, with chat synced to Telegra
 description: I gave my Telegram-based personal AI agent a web app. Hand-built screens per skill became one schema-driven renderer, the agent now picks the layout too, and the web chat shares one session with Telegram.
 translatedFrom: ko
 keywords: [AI agent dashboard, Hermes agent, Telegram bot web sync, generic collections API, schema-driven rendering, generative UI, Server-Sent Events, EventSource proxy, Next.js Route Handler, NestJS SSE, chat sync]
-draft: true
-aiDraft: true
 ---
 
 Charlos is a personal AI agent running on a Mac mini (skills on top of [Hermes agent](https://github.com/NousResearch/hermes-agent)). I only talked to it through Telegram, and I wanted a screen for the data it collects (places to visit, a shopping list, news briefings, recipes), so I built a web app. The frontend is Next.js 16 (App Router, React 19.2) and the backend is NestJS + Prisma + Supabase.
@@ -42,8 +40,8 @@ export const FIELD_TYPES = ['text', 'link', 'image', 'tag', 'date', 'number', 'b
 
 if (typeof type !== 'string' || !(FIELD_TYPES as readonly string[]).includes(type)) {
   bad(
-    `필드 "${key}" 의 type "${String(type)}" 은 허용되지 않습니다. ` +
-      `허용 type: ${FIELD_TYPES.join(', ')}. 이 목록 중 하나로 수정해 재시도하세요.`,
+    `Field "${key}" has type "${String(type)}", which is not allowed. ` +
+      `Allowed types: ${FIELD_TYPES.join(', ')}. Pick one of these and retry.`,
     { allowed_types: [...FIELD_TYPES] },
   );
 }
@@ -76,7 +74,7 @@ export async function proxyBackendStream(request: Request): Promise<Response> {
   const res = await fetch(`${BACKEND_URL}/api/events`, {
     headers: { 'x-api-key': apiKey(), accept: 'text/event-stream' },
     cache: 'no-store',
-    // 브라우저가 EventSource 를 닫으면 업스트림 연결도 함께 끊는다.
+    // Close the upstream connection when the browser closes its EventSource.
     signal: request.signal,
   });
   return new Response(res.body, {
@@ -107,7 +105,7 @@ At first every collection showed as a table. A shopping list should be a list yo
 Field names in agent-made schemas differ every time. So each layout assigns roles by type and order, not by key name.
 
 ```ts title="Hermes/src/features/collections/views/roles.ts"
-/** 체크리스트: boolean=완료 토글, 첫 text=라벨, number(없으면 둘째 text)=수량 배지, tag=그룹. */
+/** Checklist: boolean = done toggle, first text = label, number (else second text) = count badge, tag = group. */
 export function checklistRoles(collection: Collection) {
   const fields = collection.schema.fields;
   const done = firstOf(fields, 'boolean');
@@ -158,7 +156,7 @@ Hermes ships an OpenAI-compatible `api_server` platform that exposes session cha
 Instead, a small aiohttp server (`web_bridge.py`, `127.0.0.1:8650`, bearer token) runs inside the gateway process. It turns a web message into "a message from Telegram" and hands it to the Telegram adapter that is already running.
 
 ```py title="hermes-agent/web_bridge.py" {1,4-6,13}
-echo = await adapter.send(chat_id, ECHO_PREFIX + text)  # "🖥 웹: …"
+echo = await adapter.send(chat_id, ECHO_PREFIX + text)  # echo prefix: "🖥 웹: …"
 echo_id = echo.message_id if getattr(echo, "success", False) else None
 
 source = adapter.build_source(
@@ -192,48 +190,11 @@ The web side follows the same pattern as the stage 2 SSE. Three Route Handlers (
 
 ![The moment a skill is created from the web chat: send, thinking, reply, new tab](/images/charlos/chat.webp)
 
-### Sending `/new` left the web waiting forever
-
-This was the first problem after connecting it. Sending `/new` from the web brought "Session reset!" to Telegram, but the web kept spinning.
-
-The gateway answers slash commands itself, without the agent. That reply goes only to Telegram and is never written to `state.db`. The same goes for messages sent straight through the adapter, like cron notices. The web was watching only the transcript, so it had no way to receive them.
-
-So the bridge wraps the adapter's `send` and `handle_message`, for this chat only.
-
-```py title="hermes-agent/web_bridge.py"
-async def send(*args, **kwargs):
-    result = await orig_send(*args, **kwargs)
-    target = kwargs.get("chat_id", args[0] if args else None)
-    content = kwargs.get("content", args[1] if len(args) > 1 else "")
-    if (
-        str(target) == chat_id
-        and isinstance(content, str)
-        and not content.startswith(ECHO_PREFIX)
-        and getattr(result, "success", True)
-        # Streamed agent replies land in state.db; capture only what doesn't.
-        and (time.monotonic() < command_window["until"] or not agent_running())
-    ):
-        _add_side("assistant", content, "telegram")
-    return result
-```
-
-- On the way in, it records any message starting with `/` and opens a 15-second "command reply window".
-- On the way out, it records only while the agent isn't running or while the command window is open, because agent replies already reach `state.db` while they stream.
-- What it collects goes into a side log (`s1`, `s2` …) and out through the same SSE. The side log has its own sequence, so reconnects resume from two positions, `after` and `after_side`.
-- Side entries wait two seconds before they go out. If the transcript has the same text within 180 seconds by then, the entry is dropped as a duplicate, since some messages, like cron results, also reach the transcript.
-- The adapter object can be replaced on reconnect, so the bridge re-wraps it every five seconds and skips it if it's already wrapped.
-
-### On mobile, the last reply hid behind the input
-
-Using it on a phone, the last reply was cut off. The input was `position: fixed` above the bottom nav, and with the quick-question chips above it, it took about 220px. The thread's bottom padding was 160px, so the last bubble was covered, and scrolling was document-based, so new messages didn't scroll to the bottom.
-
-The chat screen now uses the desktop structure. Inside a `height: 100dvh` column, only the thread scrolls with `overflow-y: auto` and the input sits below it. When messages or status change, the thread's `scrollTop` goes to the end, and it is pinned again on `visualViewport` `resize` (when the keyboard opens). The chips are gone.
-
 ## Results
 
 - A new skill needs zero lines of code. The agent creates a collection and picks a layout, and a tab appears on the web. Nine collections are running now across checklist, bento, steps and adaptive.
 - Seven hand-built screens and the per-domain modules are gone, about 3,100 lines net in a single frontend commit.
-- The web chat and Telegram share one session. A message from the web brings an echo and a reply to Telegram, and a message from Telegram appears on the web right away. Replies to commands like `/new` show on both sides too.
+- The web chat and Telegram share one session. A message from the web brings an echo and a reply to Telegram, and a message from Telegram appears on the web right away.
 - The web app runs on the Mac mini, and I reach it from my phone over Tailscale.
 
 ## What's left

@@ -11,7 +11,6 @@ keywords: [검색에 걸렸으면 하는 단어, 영문 표기]
 # image: /images/my-post/cover.png   # 없으면 OG 이미지 자동 생성
 # draft: true                        # 개발 서버에서만 보임
 # translatedFrom: ko                 # 번역본이면 원문 언어
-# aiDraft: true                      # 하단에 "Claude가 초안을 쓰고 … 검수" 표기
 ---
 
 본문은 `##` 부터 쓴다 (`#` 제목은 frontmatter title 이 h1 으로 들어감).

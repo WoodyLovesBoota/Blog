@@ -5,7 +5,6 @@ date: 2026-11-19
 tags: [testing, jest, playwright, npm, typescript, case-study]
 keywords: [Jest Playwright 통합 리포트, Playwright HTML 리포트, Jest HTML 리포트, 커스텀 reporter, npm 패키지 배포, tsup ESM CJS, package.json exports, Changesets, GitHub Actions npm publish, test report offline]
 draft: true
-aiDraft: true
 ---
 
 [`@woodylovesboota/test-kit`](https://github.com/WoodyLovesBoota/test-kit) 은 Jest 와 Playwright 결과를 HTML 한 장에 모아 주는 패키지다. preset, reporter, CLI 로 이루어져 있고 둘 중 하나만 써도 된다.
